@@ -2,6 +2,7 @@
 Rutas de la API - Endpoints
 """
 from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import FileResponse
 from app.models.schemas import (
     SearchRequest,
     SearchResponse,
@@ -10,7 +11,10 @@ from app.models.schemas import (
 )
 from app.services.clip_service import clip_service
 from app.services.db_service import db_service
+from app.services.translation_service import translation_service
 import time
+import os
+from pathlib import Path
 
 router = APIRouter(prefix="/api/v1", tags=["CLIP Search"])
 
@@ -42,9 +46,13 @@ async def search_images(request: SearchRequest):
                 detail="Modelo CLIP no está disponible"
             )
         
-        # 2. Generar embedding del texto
+        # 2. Traducir query si está en español
+        original_query = request.query
+        translated_query = translation_service.translate_to_english(request.query)
+        
+        # 3. Generar embedding del texto (usando query traducida)
         try:
-            text_embedding = clip_service.encode_text(request.query)
+            text_embedding = clip_service.encode_text(translated_query)
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -63,13 +71,13 @@ async def search_images(request: SearchRequest):
                 detail=f"Error al consultar base de datos: {str(e)}"
             )
         
-        # 4. Formatear respuesta
+        # 4. Formatear respuesta con URL de imagen
         image_results = [
             ImageResult(
                 id=r['id'],
                 filename=r['filename'],
                 category=r['category'],
-                path=r['path'],
+                path=f"/api/v1/images/{r['category']}/{r['filename']}",
                 similarity=r['similarity']
             )
             for r in results
@@ -79,7 +87,7 @@ async def search_images(request: SearchRequest):
         elapsed_time = (time.time() - start_time) * 1000  # a milisegundos
         
         return SearchResponse(
-            query=request.query,
+            query=original_query,  # Retornar query original del usuario
             results=image_results,
             total=len(image_results),
             search_time_ms=round(elapsed_time, 2)
@@ -129,3 +137,34 @@ async def health_check():
         )
     
     return response
+
+
+@router.get(
+    "/images/{category}/{filename}",
+    summary="Servir imagen",
+    description="Retorna la imagen solicitada"
+)
+async def get_image(category: str, filename: str):
+    """
+    Sirve imágenes desde la carpeta fotos.
+    
+    - **category**: Categoría de la imagen (ej: 056.dog)
+    - **filename**: Nombre del archivo (ej: 056_0046.jpg)
+    """
+    # Ruta base de las imágenes (fuera del contenedor)
+    base_path = Path("/fotos")
+    image_path = base_path / category / filename
+    
+    # Verificar que el archivo existe
+    if not image_path.exists() or not image_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Imagen no encontrada: {category}/{filename}"
+        )
+    
+    # Retornar la imagen
+    return FileResponse(
+        path=str(image_path),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=31536000"}
+    )

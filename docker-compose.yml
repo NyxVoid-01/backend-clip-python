@@ -31,6 +31,8 @@ services:
       CORS_ORIGINS: "*"
     ports:
       - "8000:8000"
+    volumes:
+      - ../fotos:/fotos:ro
     depends_on:
       postgres:
         condition: service_healthy

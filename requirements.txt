@@ -30,3 +30,6 @@ pyarrow==14.0.2
 
 # Utilidades
 Pillow==10.2.0
+
+# Traducción (para soporte español)
+googletrans==4.0.0-rc1
