@@ -4,6 +4,8 @@ Servicio CLIP - Manejo del modelo de IA
 import torch
 import clip
 from typing import List, Optional
+from PIL import Image
+import io
 from app.config import get_settings
 
 settings = get_settings()
@@ -104,6 +106,50 @@ class CLIPService:
         except Exception as e:
             print(f"❌ Error al generar embedding: {e}")
             raise
+    
+    def encode_image(self, image_bytes: bytes) -> List[float]:
+        """
+        Convierte imagen a embedding vectorial.
+        
+        Args:
+            image_bytes: Bytes de la imagen (JPEG, PNG, etc.)
+            
+        Returns:
+            Lista de 512 floats normalizados
+            
+        Raises:
+            RuntimeError: Si el modelo no está cargado
+            ValueError: Si la imagen no es válida
+        """
+        if not self.is_loaded():
+            raise RuntimeError("Modelo CLIP no está cargado")
+        
+        try:
+            # Convertir bytes a PIL.Image
+            image = Image.open(io.BytesIO(image_bytes))
+            
+            # Convertir a RGB si es necesario (por si es PNG con alpha o escala de grises)
+            if image.mode != 'RGB':
+                image = image.convert('RGB')
+            
+            # Preprocesar imagen (resize, normalize, etc.)
+            image_input = self._preprocess(image).unsqueeze(0).to(self._device)
+            
+            # Generar embedding (sin calcular gradientes)
+            with torch.no_grad():
+                image_features = self._model.encode_image(image_input)
+                
+                # Normalizar (L2 norm)
+                image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+                
+                # Convertir a numpy y luego a lista
+                embedding = image_features.cpu().numpy()[0].tolist()
+            
+            return embedding
+            
+        except Exception as e:
+            print(f"❌ Error al procesar imagen: {e}")
+            raise ValueError(f"Error al procesar imagen: {str(e)}")
     
     def unload_model(self) -> None:
         """Liberar memoria del modelo"""

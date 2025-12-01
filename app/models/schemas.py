@@ -51,6 +51,14 @@ class SearchResponse(BaseModel):
     search_time_ms: float = Field(..., description="Tiempo de búsqueda en ms")
 
 
+class ImageSearchResponse(BaseModel):
+    """Respuesta de búsqueda por imagen"""
+    uploaded_filename: str = Field(..., description="Nombre del archivo subido")
+    results: List[ImageResult] = Field(..., description="Lista de resultados")
+    total: int = Field(..., description="Total de resultados retornados")
+    search_time_ms: float = Field(..., description="Tiempo de búsqueda en ms")
+
+
 class HealthResponse(BaseModel):
     """Respuesta del health check"""
     status: str = Field(..., description="Estado del servicio: 'healthy' o 'unhealthy'")
