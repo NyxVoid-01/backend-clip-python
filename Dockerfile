@@ -26,8 +26,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copiar código de la aplicación
 COPY ./app ./app
 
-# Exponer puerto
-EXPOSE 8000
+# Exponer el puerto (7860 para Hugging Face Spaces, 8000 para local)
+EXPOSE 7860
 
 # Comando para ejecutar la aplicación
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
