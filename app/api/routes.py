@@ -1,21 +1,20 @@
 """
 Rutas de la API - Endpoints
 """
-from fastapi import APIRouter, HTTPException, status, File, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, status, File, UploadFile, Query
 from app.models.schemas import (
     SearchRequest,
     SearchResponse,
     ImageResult,
     ImageSearchResponse,
-    HealthResponse
+    HealthResponse,
+    CollectionItem,
+    FeaturedCollectionsResponse
 )
 from app.services.clip_service import clip_service
 from app.services.db_service import db_service
 from app.services.translation_service import translation_service
 import time
-import os
-from pathlib import Path
 
 router = APIRouter(prefix="/api/v1", tags=["CLIP Search"])
 
@@ -72,13 +71,13 @@ async def search_images(request: SearchRequest):
                 detail=f"Error al consultar base de datos: {str(e)}"
             )
         
-        # 4. Formatear respuesta con URL de imagen
+        # 4. Formatear respuesta con URL de Cloudinary
         image_results = [
             ImageResult(
                 id=r['id'],
                 filename=r['filename'],
                 category=r['category'],
-                path=f"/api/v1/images/{r['category']}/{r['filename']}",
+                path=r['path'],
                 similarity=r['similarity']
             )
             for r in results
@@ -177,13 +176,13 @@ async def search_by_image(
                 detail=f"Error al consultar base de datos: {str(e)}"
             )
         
-        # 6. Formatear respuesta con URL de imagen
+        # 6. Formatear respuesta con URL de Cloudinary
         image_results = [
             ImageResult(
                 id=r['id'],
                 filename=r['filename'],
                 category=r['category'],
-                path=f"/api/v1/images/{r['category']}/{r['filename']}",
+                path=r['path'],
                 similarity=r['similarity']
             )
             for r in results
@@ -245,32 +244,163 @@ async def health_check():
     return response
 
 
+def format_category_name(category: str) -> dict:
+    """
+    Genera nombre, descripción y query de búsqueda para una categoría.
+    
+    Args:
+        category: Código de categoría (ej: "056.dog" o "145.motorbikes-101")
+        
+    Returns:
+        Dict con name, desc y query
+    """
+    # Mapeo manual para categorías comunes que necesitan mejor traducción
+    manual_mapping = {
+        "056.dog": {"name": "Perros", "desc": "Perros y mascotas", "query": "perros, mascotas, cachorros"},
+        "064.elephant-101": {"name": "Elefantes", "desc": "Elefantes y fauna africana", "query": "elefantes, animales, safari"},
+        "105.horse": {"name": "Caballos", "desc": "Caballos y equinos", "query": "caballos, equinos, animales"},
+        "145.motorbikes-101": {"name": "Motocicletas", "desc": "Motocicletas y vehículos de dos ruedas", "query": "motocicletas, motos, vehículos"},
+        "251.airplanes-101": {"name": "Aviones", "desc": "Aviones y aeronaves", "query": "aviones, aeronaves, aviación"},
+        "253.faces-easy-101": {"name": "Rostros", "desc": "Rostros y retratos de personas", "query": "rostros, caras, personas, retratos"},
+        "257.clutter": {"name": "Variados", "desc": "Objetos y escenas variadas", "query": "objetos, variedad, misc"},
+        "232.t-shirt": {"name": "Camisetas", "desc": "Camisetas y ropa", "query": "camisetas, ropa, vestimenta"},
+        "096.hammock": {"name": "Hamacas", "desc": "Hamacas y descanso al aire libre", "query": "hamacas, descanso, jardín"},
+        "011.billiards": {"name": "Billar", "desc": "Mesas de billar y juegos", "query": "billar, pool, juegos"},
+        "008.bathtub": {"name": "Baños", "desc": "Bañeras y accesorios de baño", "query": "bañeras, baños, sanitarios"},
+        "126.ladder": {"name": "Escaleras", "desc": "Escaleras y herramientas", "query": "escaleras, herramientas, construcción"},
+    }
+    
+    # Si está en el mapeo manual, usarlo
+    if category in manual_mapping:
+        return manual_mapping[category]
+    
+    # Si no, generar automáticamente
+    # Extraer el nombre después del punto
+    if '.' in category:
+        name_part = category.split('.', 1)[1]
+    else:
+        name_part = category
+    
+    # Limpiar el nombre: remover números y guiones, capitalizar
+    name_cleaned = name_part.replace('-101', '').replace('-', ' ').strip()
+    name_formatted = ' '.join(word.capitalize() for word in name_cleaned.split())
+    
+    # Generar descripción y query
+    desc = f"Colección de imágenes de {name_cleaned}"
+    query = name_cleaned.replace(' ', ', ')
+    
+    return {"name": name_formatted, "desc": desc, "query": query}
+
+
 @router.get(
-    "/images/{category}/{filename}",
-    summary="Servir imagen",
-    description="Retorna la imagen solicitada"
+    "/collections/featured",
+    response_model=FeaturedCollectionsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Obtener colecciones destacadas",
+    description="Retorna las categorías más populares con imágenes representativas"
 )
-async def get_image(category: str, filename: str):
+async def get_featured_collections(
+    limit: int = Query(default=4, ge=1, le=20, description="Número de colecciones a retornar")
+):
     """
-    Sirve imágenes desde la carpeta fotos.
+    Retorna las colecciones destacadas con una imagen representativa de cada una.
     
-    - **category**: Categoría de la imagen (ej: 056.dog)
-    - **filename**: Nombre del archivo (ej: 056_0046.jpg)
+    - **limit**: Número de colecciones (1-20, default: 4)
+    
+    Returns:
+        FeaturedCollectionsResponse con lista de colecciones
     """
-    # Ruta base de las imágenes (fuera del contenedor)
-    base_path = Path("/fotos")
-    image_path = base_path / category / filename
-    
-    # Verificar que el archivo existe
-    if not image_path.exists() or not image_path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Imagen no encontrada: {category}/{filename}"
+    try:
+        # Obtener datos de la base de datos
+        collections_data = await db_service.get_featured_collections(limit=limit)
+        
+        # Formatear resultados
+        collections = []
+        for item in collections_data:
+            category = item['category']
+            
+            # Obtener información formateada de la categoría
+            info = format_category_name(category)
+            
+            collections.append(
+                CollectionItem(
+                    id=category,
+                    name=info["name"],
+                    category_prefix=category,
+                    count=item['count'],
+                    featured_image=item['featured_image'],
+                    description=info["desc"],
+                    search_query=info["query"]
+                )
+            )
+        
+        return FeaturedCollectionsResponse(
+            collections=collections,
+            total_collections=len(collections)
         )
     
-    # Retornar la imagen
-    return FileResponse(
-        path=str(image_path),
-        media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=31536000"}
-    )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error al obtener colecciones: {str(e)}"
+        )
+
+
+@router.get(
+    "/trending",
+    response_model=SearchResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Obtener imágenes trending",
+    description="Retorna imágenes populares/trending del día de diferentes categorías"
+)
+async def get_trending_images(
+    limit: int = Query(default=10, ge=1, le=50, description="Número de imágenes trending a retornar")
+):
+    """
+    Retorna imágenes trending/populares del día.
+    
+    Selecciona imágenes diversas de diferentes categorías de forma aleatoria
+    para mostrar contenido variado y atractivo.
+    
+    - **limit**: Número de imágenes (1-50, default: 10)
+    
+    Returns:
+        SearchResponse con lista de imágenes trending
+    """
+    start_time = time.time()
+    
+    try:
+        # Obtener imágenes trending de la base de datos
+        results = await db_service.get_trending_images(limit=limit)
+        
+        # Formatear respuesta con URL de Cloudinary
+        image_results = [
+            ImageResult(
+                id=r['id'],
+                filename=r['filename'],
+                category=r['category'],
+                path=r['path'],
+                similarity=r['similarity']
+            )
+            for r in results
+        ]
+        
+        # Calcular tiempo de búsqueda
+        elapsed_time = (time.time() - start_time) * 1000  # a milisegundos
+        
+        return SearchResponse(
+            query="trending",
+            results=image_results,
+            total=len(image_results),
+            search_time_ms=round(elapsed_time, 2)
+        )
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error al obtener imágenes trending: {str(e)}"
+        )

@@ -1,47 +1,15 @@
 services:
-  # PostgreSQL con pgvector
-  postgres:
-    image: ankane/pgvector:latest
-    container_name: clip_postgres
-    environment:
-      POSTGRES_DB: clip_search
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - clip_network
-
   # Backend FastAPI
   backend:
     build: .
     container_name: clip_backend
-    environment:
-      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-postgres}@postgres:5432/clip_search
-      MODEL_NAME: ViT-B/32
-      DEVICE: cpu
-      CORS_ORIGINS: "*"
+    env_file:
+      - .env
     ports:
       - "8000:8000"
-    volumes:
-      - ../fotos:/fotos:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
     networks:
       - clip_network
     restart: unless-stopped
-
-volumes:
-  postgres_data:
 
 networks:
   clip_network:

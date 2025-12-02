@@ -5,44 +5,54 @@ API REST para búsqueda de imágenes por texto usando el modelo CLIP de OpenAI y
 ## Características
 
 - **Búsqueda por texto**: Encuentra imágenes usando lenguaje natural
+- **Búsqueda por imagen**: Encuentra imágenes similares a una imagen subida
+- **Colecciones destacadas**: Explora categorías populares con imágenes representativas
+- **Trending**: Descubre imágenes populares del día
+- **Traducción automática**: Traduce consultas de español a inglés
 - **CLIP de OpenAI**: Modelo multimodal de IA (ViT-B/32)
-- **PostgreSQL + pgvector**: Base de datos vectorial de alto rendimiento
+- **PostgreSQL + pgvector**: Base de datos vectorial en Render
+- **Cloudinary**: Almacenamiento de imágenes en la nube
 - **FastAPI**: API moderna y rápida con validación automática
 - **Docker**: Despliegue fácil con contenedores
 
-### Usar Docker
+## Requisitos
+
+- Docker y Docker Compose
+- Cuenta en Render con PostgreSQL + pgvector
+- Archivo `.env` con las credenciales
+
+## Configuración
+
+1. Copia el archivo de ejemplo:
+```bash
+cp .env.example .env
+```
+
+2. Configura tus credenciales de PostgreSQL en `.env`:
+```env
+DATABASE_URL=postgresql://usuario:password@host:5432/nombre_bd
+MODEL_NAME=ViT-B/32
+DEVICE=cpu
+CORS_ORIGINS=*
+```
+
+## Instalación
+
+### Usar Docker (Recomendado)
 
 ```bash
-# Levantar servicios (PostgreSQL + Backend)
+# Levantar el servicio backend
 docker-compose up --build -d
 
 # Ver logs
 docker-compose logs -f backend
 ```
 
-## Importar Datos
-
-Antes de usar la API, importa los embeddings de las imágenes:
-
-```bash
-# Configurar ruta del archivo parquet en .env
-PARQUET_FILE=ruta/a/tu/archivo.parquet
-
-# Ejecutar script de importación
-python scripts/import_embeddings.py
-```
-
-El script:
-- ✅ Carga el archivo parquet
-- ✅ Extrae embeddings (512 dimensiones)
-- ✅ Inserta en PostgreSQL con pgvector
-- ✅ Muestra progreso y estadísticas
-
 ## Uso
 
 ### Endpoints
 
-#### 1. Búsqueda de imágenes
+#### 1. Búsqueda de imágenes por texto
 ```bash
 POST /api/v1/search
 Content-Type: application/json
@@ -62,7 +72,7 @@ Content-Type: application/json
       "id": 123,
       "filename": "056_0042.jpg",
       "category": "056.dog",
-      "path": "056.dog/056_0042.jpg",
+      "path": "https://res.cloudinary.com/.../056_0042.jpg",
       "similarity": 0.89
     }
   ],
@@ -71,7 +81,62 @@ Content-Type: application/json
 }
 ```
 
-#### 2. Health Check
+#### 2. Búsqueda de imágenes por imagen
+```bash
+POST /api/v1/search-by-image
+Content-Type: multipart/form-data
+
+file: [archivo de imagen]
+top_k: 6
+```
+
+#### 3. Colecciones destacadas
+```bash
+GET /api/v1/collections/featured?limit=4
+```
+
+**Respuesta:**
+```json
+{
+  "collections": [
+    {
+      "id": "056.dog",
+      "name": "Perros",
+      "category_prefix": "056.dog",
+      "count": 232,
+      "featured_image": "https://res.cloudinary.com/.../image.jpg",
+      "description": "Perros y mascotas",
+      "search_query": "perros, mascotas, cachorros"
+    }
+  ],
+  "total_collections": 4
+}
+```
+
+#### 4. Imágenes trending
+```bash
+GET /api/v1/trending?limit=10
+```
+
+**Respuesta:**
+```json
+{
+  "query": "trending",
+  "results": [
+    {
+      "id": 456,
+      "filename": "mountain_sunrise.jpg",
+      "category": "021.mountain",
+      "path": "https://res.cloudinary.com/.../image.jpg",
+      "similarity": 0.9
+    }
+  ],
+  "total": 10,
+  "search_time_ms": 234.5
+}
+```
+
+#### 5. Health Check
 ```bash
 GET /api/v1/health
 ```
@@ -98,40 +163,39 @@ http://localhost:8000/docs
 ```
 backend-clip-python/
 ├── app/
-│   ├── main.py              # Entry point
-│   ├── config.py            # Configuración
+│   ├── main.py                    # Entry point
+│   ├── config.py                  # Configuración
 │   ├── models/
-│   │   └── schemas.py       # Modelos Pydantic
+│   │   └── schemas.py             # Modelos Pydantic
 │   ├── services/
-│   │   ├── clip_service.py  # Servicio CLIP
-│   │   └── db_service.py    # Servicio PostgreSQL
+│   │   ├── clip_service.py        # Servicio CLIP
+│   │   ├── db_service.py          # Servicio PostgreSQL
+│   │   └── translation_service.py # Traducción ES->EN
 │   └── api/
-│       └── routes.py        # Endpoints
+│       └── routes.py              # Endpoints
 ├── scripts/
-│   ├── init.sql             # Script de BD
-│   └── import_embeddings.py # Importación de datos
+│   └── test_api.py                # Tests de la API
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
-├── .env.example
+├── .env
 └── README.md
-
 ```
 
 ## Base de Datos
 
-### Tabla `images`
+### Tabla `images` (PostgreSQL en Render)
 
 | Columna    | Tipo          | Descripción                    |
 |------------|---------------|--------------------------------|
-| id         | SERIAL        | ID único                       |
-| filename   | VARCHAR(255)  | Nombre del archivo             |
-| category   | VARCHAR(100)  | Categoría de la imagen         |
-| path       | TEXT          | Ruta de la imagen              |
+| id         | INTEGER       | ID único                       |
+| image_name | VARCHAR       | Nombre del archivo             |
+| category   | VARCHAR       | Categoría de la imagen         |
+| image_url  | TEXT          | URL de Cloudinary              |
 | embedding  | VECTOR(512)   | Embedding de CLIP normalizado  |
 | created_at | TIMESTAMP     | Fecha de creación              |
 
 ### Índices
 
 - **IVFFlat**: Búsqueda rápida por similitud coseno
-- **B-tree**: Búsqueda por categoría y fecha
+- Contiene más de 30,000 imágenes del dataset Caltech-256

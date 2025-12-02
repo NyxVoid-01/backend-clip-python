@@ -92,9 +92,9 @@ class DatabaseService:
                 query = """
                     SELECT 
                         id,
-                        filename,
+                        image_name as filename,
                         category,
-                        path,
+                        image_url as path,
                         1 - (embedding <=> $1::vector) as similarity
                     FROM images
                     ORDER BY embedding <=> $1::vector
@@ -123,6 +123,125 @@ class DatabaseService:
                 
         except Exception as e:
             print(f"❌ Error en búsqueda de imágenes: {e}")
+            raise
+    
+    @classmethod
+    async def get_featured_collections(cls, limit: int = 4) -> List[Dict]:
+        """
+        Obtener colecciones destacadas agrupadas por categoría.
+        
+        Args:
+            limit: Número de colecciones a retornar
+            
+        Returns:
+            Lista de diccionarios con información de las colecciones
+            
+        Raises:
+            RuntimeError: Si no hay conexión a la BD
+        """
+        if cls._pool is None:
+            raise RuntimeError("Pool de conexiones no inicializado")
+        
+        try:
+            async with cls._pool.acquire() as conn:
+                # Query para obtener categorías con más imágenes y una imagen representativa
+                query = """
+                    WITH category_stats AS (
+                        SELECT 
+                            category,
+                            COUNT(*) as image_count,
+                            (array_agg(image_url ORDER BY RANDOM()))[1] as featured_image
+                        FROM images
+                        GROUP BY category
+                        ORDER BY image_count DESC
+                        LIMIT $1
+                    )
+                    SELECT 
+                        category,
+                        image_count,
+                        featured_image
+                    FROM category_stats
+                """
+                
+                rows = await conn.fetch(query, limit)
+                
+                # Convertir a lista de diccionarios
+                results = [
+                    {
+                        'category': row['category'],
+                        'count': row['image_count'],
+                        'featured_image': row['featured_image']
+                    }
+                    for row in rows
+                ]
+                
+                return results
+                
+        except Exception as e:
+            print(f"❌ Error al obtener colecciones: {e}")
+            raise
+    
+    @classmethod
+    async def get_trending_images(cls, limit: int = 10) -> List[Dict]:
+        """
+        Obtener imágenes trending/populares de forma diversa.
+        Selecciona una imagen aleatoria por categoría para mayor variedad.
+        
+        Args:
+            limit: Número de imágenes a retornar
+            
+        Returns:
+            Lista de diccionarios con información de las imágenes
+            
+        Raises:
+            RuntimeError: Si no hay conexión a la BD
+        """
+        if cls._pool is None:
+            raise RuntimeError("Pool de conexiones no inicializado")
+        
+        try:
+            async with cls._pool.acquire() as conn:
+                # Query para obtener imágenes diversas (una por categoría aleatoria)
+                query = """
+                    WITH ranked_images AS (
+                        SELECT 
+                            id,
+                            image_name,
+                            category,
+                            image_url,
+                            ROW_NUMBER() OVER (PARTITION BY category ORDER BY RANDOM()) as rn
+                        FROM images
+                    )
+                    SELECT 
+                        id,
+                        image_name as filename,
+                        category,
+                        image_url as path
+                    FROM ranked_images
+                    WHERE rn = 1
+                    ORDER BY RANDOM()
+                    LIMIT $1
+                """
+                
+                rows = await conn.fetch(query, limit)
+                
+                # Convertir a lista de diccionarios
+                # Usar similarity fijo de 0.9 para trending
+                results = [
+                    {
+                        'id': row['id'],
+                        'filename': row['filename'],
+                        'category': row['category'],
+                        'path': row['path'],
+                        'similarity': 0.9
+                    }
+                    for row in rows
+                ]
+                
+                return results
+                
+        except Exception as e:
+            print(f"❌ Error al obtener imágenes trending: {e}")
             raise
 
 

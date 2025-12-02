@@ -71,3 +71,20 @@ class ErrorResponse(BaseModel):
     """Respuesta de error estándar"""
     detail: str = Field(..., description="Descripción del error")
     error_code: str = Field(default="", description="Código de error")
+
+
+class CollectionItem(BaseModel):
+    """Item de colección destacada"""
+    id: str = Field(..., description="ID único de la colección")
+    name: str = Field(..., description="Nombre de la colección")
+    category_prefix: str = Field(..., description="Prefijo de categoría")
+    count: int = Field(..., description="Número de imágenes en la colección")
+    featured_image: str = Field(..., description="URL de imagen destacada")
+    description: str = Field(..., description="Descripción de la colección")
+    search_query: str = Field(..., description="Query de búsqueda sugerida")
+
+
+class FeaturedCollectionsResponse(BaseModel):
+    """Respuesta de colecciones destacadas"""
+    collections: List[CollectionItem] = Field(..., description="Lista de colecciones")
+    total_collections: int = Field(..., description="Total de colecciones retornadas")
